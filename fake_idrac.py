@@ -1,0 +1,326 @@
+import argparse
+import base64
+import json
+import ssl
+import subprocess
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import yaml
+
+
+def make_cert(host):
+    # Make a quick self-signed cert in the current folder so HTTPS works
+    cert_file = "cert.pem"
+    key_file = "key.pem"
+    cmd = [
+        "openssl",
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-keyout",
+        key_file,
+        "-out",
+        cert_file,
+        "-days",
+        "1",
+        "-nodes",
+        "-subj",
+        "/CN=" + host,
+    ]
+    subprocess.run(cmd, check=True)
+    return cert_file, key_file
+
+
+class IdracHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        # Don't print every HTTP request line to the console
+        pass
+
+    def send_json(self, code, data):
+        text = json.dumps(data)
+        raw = text.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def check_login(self):
+        auth = self.headers.get("Authorization")
+        if auth is None:
+            return None
+        if not auth.startswith("Basic "):
+            return None
+
+        encoded_part = auth[6:]
+        decoded_bytes = base64.b64decode(encoded_part)
+        decoded_str = decoded_bytes.decode("utf-8")
+
+        if ":" not in decoded_str:
+            return None
+
+        parts = decoded_str.split(":", 1)
+        username = parts[0]
+        password = parts[1]
+
+        return self.server.emulator.find_user(username, password)
+
+    def check_admin(self):
+        user = self.check_login()
+        if user is None:
+            self.send_json(401, {})
+            return False
+        if user["RoleId"] != "Administrator":
+            self.send_json(403, {})
+            return False
+        return True
+
+    def read_body(self):
+        length_str = self.headers.get("Content-Length", "0")
+        length = int(length_str)
+        body_bytes = self.rfile.read(length)
+        body_str = body_bytes.decode("utf-8")
+        return json.loads(body_str)
+
+    def do_GET(self):
+        emu = self.server.emulator
+
+        # Strip query string and trailing slash manually
+        path = self.path.split("?")[0]
+        if path.endswith("/") and path != "/":
+            path = path[:-1]
+
+        if path == "/redfish/v1":
+            self.send_json(200, {"Oem": {"Dell": {"ServiceTag": emu.service_tag}}})
+        elif path == "/redfish/v1/Systems/System.Embedded.1":
+            user = self.check_login()
+            if user is None:
+                self.send_json(401, {})
+            else:
+                self.send_json(200, {"Id": "System.Embedded.1", "Name": "System"})
+        elif path == "/redfish/v1/AccountService/Accounts":
+            if not self.check_admin():
+                return
+            members = []
+            for slot_num in emu.slots:
+                members.append(emu.slots[slot_num])
+            self.send_json(200, {"Members": members})
+        else:
+            self.send_json(404, {})
+
+    def do_PATCH(self):
+        emu = self.server.emulator
+        if not self.check_admin():
+            return
+
+        # Expecting /redfish/v1/AccountService/Accounts/<number>
+        prefix = "/redfish/v1/AccountService/Accounts/"
+        path = self.path.split("?")[0]
+        if not path.startswith(prefix):
+            self.send_json(404, {})
+            return
+
+        slot_str = path[len(prefix):]
+        if not slot_str.isdigit():
+            self.send_json(404, {})
+            return
+
+        slot = int(slot_str)
+        if slot not in emu.slots:
+            self.send_json(404, {})
+            return
+
+        data = self.read_body()
+        account = emu.slots[slot]
+        old_name = account["UserName"]
+        old_password = emu.passwords.get(slot)
+
+        if "UserName" in data:
+            new_name = data["UserName"]
+        else:
+            new_name = old_name
+
+        if not new_name:
+            self.send_json(400, {})
+            return
+
+        # Make sure no other slot already uses this username
+        for other_slot in emu.slots:
+            if other_slot != slot and emu.slots[other_slot]["UserName"] == new_name:
+                self.send_json(400, {})
+                return
+
+        password_changed = False
+        new_password = old_password
+        if "Password" in data:
+            new_password = data["Password"]
+            if len(new_password) < 8:
+                self.send_json(400, {})
+                return
+            emu.passwords[slot] = new_password
+            if new_password != old_password:
+                password_changed = True
+
+        if "RoleId" in data:
+            account["RoleId"] = data["RoleId"]
+        if "Enabled" in data:
+            account["Enabled"] = data["Enabled"]
+
+        account["UserName"] = new_name
+
+        if emu.log_changes:
+            if old_name == "" or old_name != new_name:
+                print("[user-added] slot " + str(slot) + ": username=" + new_name + " password=" + str(new_password))
+            elif password_changed:
+                print("[password-changed] slot " + str(slot) + " (" + new_name + "): password=" + str(new_password))
+
+        self.send_json(200, account)
+
+
+class FakeIdrac:
+    def __init__(self, service_tag="ABC1234", port=8443, host="127.0.0.1", users=None, log_changes=False, use_ssl=True):
+        self.service_tag = service_tag
+        self.passwords = {}
+        self.slots = {}
+        self.log_changes = log_changes
+        self.use_ssl = use_ssl
+
+        for i in range(1, 17):
+            self.slots[i] = {
+                "Id": str(i),
+                "UserName": "",
+                "RoleId": "None",
+                "Enabled": False,
+                "Password": None,
+            }
+
+        if users is None:
+            self.add_user(2, "root", "Administrator", "calvin", True)
+        else:
+            used = []
+            for u in users:
+                if "slot" in u and u["slot"] is not None:
+                    slot = int(u["slot"])
+                else:
+                    slot = self.get_free_slot(used)
+                used.append(slot)
+
+                if "role" in u and u["role"] is not None:
+                    role = str(u["role"])
+                else:
+                    role = "Operator"
+
+                if "enabled" in u and u["enabled"] is not None:
+                    enabled = bool(u["enabled"])
+                else:
+                    enabled = True
+
+                self.add_user(slot, str(u["username"]), role, str(u["password"]), enabled)
+
+        self.server = HTTPServer((host, port), IdracHandler)
+        self.server.emulator = self
+
+        if self.use_ssl:
+            cert_file, key_file = make_cert(host)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert_file, key_file)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+            scheme = "https"
+        else:
+            scheme = "http"
+
+        actual_port = self.server.server_address[1]
+        self.url = scheme + "://" + host + ":" + str(actual_port)
+
+    def get_free_slot(self, used):
+        # Try slots 2 to 16 first, then slot 1
+        order = list(range(2, 17)) + [1]
+        for s in order:
+            if s not in used:
+                return s
+        return None
+
+    def print_users(self):
+        print("Configured users:")
+        for slot in range(1, 17):
+            acct = self.slots[slot]
+            if acct["UserName"] != "":
+                pw = self.passwords.get(slot, "")
+                print("  slot", slot, "username=" + acct["UserName"], "password=" + pw, "role=" + acct["RoleId"], "enabled=" + str(acct["Enabled"]))
+
+    def add_user(self, slot, name, role="Operator", password="Passw0rd-123", enabled=True):
+        old_name = self.slots[slot]["UserName"]
+        old_pw = self.passwords.get(slot)
+
+        self.slots[slot]["UserName"] = name
+        self.slots[slot]["RoleId"] = role
+        self.slots[slot]["Enabled"] = enabled
+        self.passwords[slot] = password
+
+        if self.log_changes and name != "":
+            if old_name == "" or old_name != name:
+                print("[user-added] slot " + str(slot) + ": username=" + name + " password=" + password)
+            elif old_pw != password:
+                print("[password-changed] slot " + str(slot) + " (" + name + "): password=" + password)
+
+    def find_user(self, username, password):
+        for slot in self.slots:
+            acct = self.slots[slot]
+            if acct["UserName"] == username and acct["Enabled"] == True and self.passwords.get(slot) == password:
+                return acct
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument("--no-ssl", action="store_true")
+    parser.add_argument("--print-users", action="store_true")
+    parser.add_argument("--config")
+    parser.add_argument("--service-tag", default=None)
+    args = parser.parse_args()
+
+    config_data = {}
+    if args.config:
+        with open(args.config, "r", encoding="utf-8") as f:
+            config_data = yaml.safe_load(f)
+        if config_data is None:
+            config_data = {}
+
+    if args.service_tag is not None:
+        service_tag = args.service_tag
+    elif "service_tag" in config_data and config_data["service_tag"] is not None:
+        service_tag = str(config_data["service_tag"])
+    else:
+        service_tag = "ABC1234"
+
+    users = config_data.get("users")
+
+    emu = FakeIdrac(
+        service_tag=service_tag,
+        port=args.port,
+        host=args.host,
+        users=users,
+        log_changes=False,
+        use_ssl=not args.no_ssl,
+    )
+
+    print("Fake iDRAC running on", emu.url)
+    print("Service tag:", emu.service_tag)
+    print("Use SSL:", emu.use_ssl)
+    if args.print_users:
+        emu.print_users()
+
+    emu.log_changes = True
+    try:
+        emu.server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping server...")
+    finally:
+        emu.server.server_close()
+
+
+if __name__ == "__main__":
+    main()

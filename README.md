@@ -1,2 +1,92 @@
 # fake-idrac
-iDRAC Redfish API emulator for testing purposes
+
+A small Redfish mock for testing Dell iDRAC user-management scripts and tools without needing Dell hardware. It currently only implements a small slice of the API: service tag lookup and local user account slots.
+
+## What It Does
+
+- Exposes the Dell service tag at `/redfish/v1` and simulates 16 local account slots (`1`–`16`).
+- Supports HTTP Basic auth, with admin-only access for listing and modifying accounts.
+- Lets you pre-seed users and the service tag from a YAML file.
+- Spins up HTTPS with a fresh self-signed cert on each run (or plain HTTP via `--no-ssl`).
+
+## Requirements & Setup
+
+- Python 3.10+
+- `openssl` (for generating the self-signed HTTPS cert)
+
+```bash
+pip install -e .
+pip install -e ".[dev]"   # adds pytest and ruff
+```
+
+## Usage
+
+Run the installed entry point or `python fake_idrac.py` directly:
+
+```bash
+# Starts on https://127.0.0.1:8443 with default admin root / calvin
+fake-idrac
+
+# Load a YAML config and print initial accounts on startup
+fake-idrac --config config/idrac.example.yaml --print-users
+
+# Plain HTTP on port 8080
+fake-idrac --no-ssl --port 8080
+```
+
+### CLI Flags
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--host` | `127.0.0.1` | Bind address |
+| `--port` | `8443` | Bind port |
+| `--no-ssl` | off | Use plain HTTP instead of HTTPS |
+| `--print-users` | off | Print configured users and passwords at startup |
+| `--config PATH` | none | YAML file with `service_tag` and `users` |
+| `--service-tag TAG` | `ABC1234` | Overrides `service_tag` from the YAML config |
+
+A new self-signed cert is generated on every start, so pass `-k` / `--insecure` or disable TLS verification in your test client.
+
+Once startup finishes, account creations and password changes via the API print to stdout—including plaintext passwords, so only use this in local/test environments.
+
+## Configuration
+
+Example (`config/idrac.example.yaml`):
+
+```yaml
+service_tag: ABC1234
+users:
+  - username: root
+    password: calvin
+    role: Administrator
+    enabled: true
+  - username: monitor
+    password: MonitorPassword123
+    role: ReadOnly
+    enabled: true
+    slot: 5
+```
+
+- If `users` is omitted, it creates `root` / `calvin` (`Administrator`) in slot `2`.
+- `slot` (`1`–`16`) is optional; if left out, it picks the first free slot from `2`–`16` and only falls back to `1` if all others are taken.
+- `role` defaults to `Operator` and `enabled` defaults to `true`.
+
+## Endpoints
+
+All account endpoints require HTTP Basic auth with an enabled `Administrator` account.
+
+| Method | Path | Auth | Behavior |
+|---|---|---|---|
+| `GET` | `/redfish/v1` | None | Returns `Oem.Dell.ServiceTag` |
+| `GET` | `/redfish/v1/AccountService/Accounts` | Admin | Returns all 16 slots (`Password` is always `null`) |
+| `PATCH` | `/redfish/v1/AccountService/Accounts/{slot}` | Admin | Updates `UserName`, `Password`, `RoleId`, or `Enabled` |
+
+Status codes to expect: `401` (missing/bad auth), `403` (not an admin), `404` (unknown path or slot), and `400` (blank or duplicate `UserName`, or password under 8 characters).
+
+```bash
+curl -k -u root:calvin https://127.0.0.1:8443/redfish/v1/AccountService/Accounts
+
+curl -k -u root:calvin -X PATCH \
+  -d '{"UserName":"alice","Password":"S3cretPass!","RoleId":"Operator","Enabled":true}' \
+  https://127.0.0.1:8443/redfish/v1/AccountService/Accounts/3
+```

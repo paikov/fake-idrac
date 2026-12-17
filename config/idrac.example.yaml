@@ -1,0 +1,13 @@
+service_tag: ABC1234
+users:
+  # Account with no slot number, first available slot is used
+  - username: root
+    password: calvin
+    role: Administrator
+    enabled: true
+  # Account with manually set slot number
+  - username: monitor
+    password: MonitorPassword123
+    role: ReadOnly
+    enabled: true
+    slot: 5
