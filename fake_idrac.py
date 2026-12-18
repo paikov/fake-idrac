@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import yaml
 
+VALID_ROLES = [ 'Administrator', 'Operator', 'ReadOnly', 'None' ]
 
 def make_cert(host, cert_file, key_file):
     # Make a quick self-signed cert in the current folder so HTTPS works
@@ -136,6 +137,26 @@ class IdracHandler(BaseHTTPRequestHandler):
         account = emu.slots[slot]
         old_name = account["UserName"]
         old_password = emu.passwords.get(slot)
+
+        if "UserName" in data and (
+            not isinstance(data["UserName"], str) or not data["UserName"]
+        ):
+            self.send_json(400, {})
+            return
+
+        if "Password" in data and (
+            not isinstance(data["Password"], str) or len(data["Password"]) < 8
+        ):
+            self.send_json(400, {})
+            return
+
+        if "RoleId" in data and (not isinstance(data["RoleId"], str) or data["RoleId"] not in VALID_ROLES):
+            self.send_json(400, {})
+            return
+
+        if "Enabled" in data and not isinstance(data["Enabled"], bool):
+            self.send_json(400, {})
+            return
 
         if "UserName" in data:
             new_name = data["UserName"]
