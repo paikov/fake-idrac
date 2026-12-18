@@ -1,17 +1,18 @@
 import argparse
 import base64
 import json
+import os
+import shutil
 import ssl
 import subprocess
+import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import yaml
 
 
-def make_cert(host):
+def make_cert(host, cert_file, key_file):
     # Make a quick self-signed cert in the current folder so HTTPS works
-    cert_file = "cert.pem"
-    key_file = "key.pem"
     cmd = [
         "openssl",
         "req",
@@ -185,6 +186,7 @@ class FakeIdrac:
         self.slots = {}
         self.log_changes = log_changes
         self.use_ssl = use_ssl
+        self.cert_dir = None
 
         for i in range(1, 17):
             self.slots[i] = {
@@ -222,7 +224,10 @@ class FakeIdrac:
         self.server.emulator = self
 
         if self.use_ssl:
-            cert_file, key_file = make_cert(host)
+            self.cert_dir = tempfile.mkdtemp()
+            cert_file = os.path.join(self.cert_dir, "cert.pem")
+            key_file = os.path.join(self.cert_dir, "key.pem")
+            make_cert(host, cert_file, key_file)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert_file, key_file)
             self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
@@ -285,9 +290,7 @@ def main():
     config_data = {}
     if args.config:
         with open(args.config, "r", encoding="utf-8") as f:
-            config_data = yaml.safe_load(f)
-        if config_data is None:
-            config_data = {}
+            config_data = yaml.safe_load(f) or {}
 
     if args.service_tag is not None:
         service_tag = args.service_tag
@@ -320,6 +323,8 @@ def main():
         print("\nStopping server...")
     finally:
         emu.server.server_close()
+        if emu.cert_dir:
+            shutil.rmtree(emu.cert_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
