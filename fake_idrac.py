@@ -84,7 +84,6 @@ class IdracHandler(BaseHTTPRequestHandler):
         body_bytes = self.rfile.read(length)
         body_str = body_bytes.decode("utf-8")
         data = json.loads(body_str)
-        print(data)
         if not isinstance(data, dict):
             self.send_json(400, {})
             return None
