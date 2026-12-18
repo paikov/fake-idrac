@@ -128,7 +128,7 @@ class IdracHandler(BaseHTTPRequestHandler):
             return
 
         slot = int(slot_str)
-        if slot not in emu.slots:
+        if slot not in emu.slots or slot < 1 or slot > 16:
             self.send_json(404, {})
             return
 
