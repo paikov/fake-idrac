@@ -1,0 +1,254 @@
+import base64
+import json
+import io
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+import fake_idrac
+
+from unittest.mock import MagicMock
+
+def find_free_port():
+    # Grab an open port for the test run; there's a small race window, which is fine locally.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait_for_port(port, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.05)
+    raise TimeoutError(f"Server did not start listening on port {port}")
+
+
+def fetch(url, skip_verify=False):
+    context = None
+    if url.startswith("https://"):
+        if skip_verify:
+            context = ssl._create_unverified_context()
+        else:
+            context = ssl.create_default_context()
+
+    with urllib.request.urlopen(url, timeout=2, context=context) as response:
+        return response.status, response.read().decode("utf-8")
+
+
+def stop_process(proc):
+    # Send SIGINT first so the server's KeyboardInterrupt cleanup runs when possible.
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGINT)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def patch_json(url, payload, username, password, skip_verify=False):
+    context = None
+    if url.startswith("https://"):
+        if skip_verify:
+            context = ssl._create_unverified_context()
+        else:
+            context = ssl.create_default_context()
+
+    token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
+    body = json.dumps(payload).encode("utf-8")
+
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method="PATCH",
+        headers={
+            "Authorization": f"Basic {token}",
+            "Content-Type": "application/json",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=2, context=context) as response:
+            return response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        return err.code, err.read().decode("utf-8")
+
+
+def _make_handler(raw_body: str):
+    # Bypass BaseHTTPRequestHandler.__init__ so we can unit-test read_body() directly.
+    handler = fake_idrac.IdracHandler.__new__(fake_idrac.IdracHandler)
+    raw = raw_body.encode("utf-8")
+    handler.rfile = io.BytesIO(raw)
+    handler.headers = {"Content-Length": str(len(raw))}
+    handler.send_json = MagicMock()
+    return handler
+
+def test_patch_illegal_slot_returns_404():
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "fake_idrac.py", "--host", "127.0.0.1", "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        wait_for_port(port)
+
+        url = f"https://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/99"
+        payload = {
+            "UserName": "alice",
+            "Password": "S3cretPass!",
+            "RoleId": "Operator",
+            "Enabled": True,
+        }
+
+        status, _ = patch_json(url, payload, "root", "calvin", skip_verify=True)
+        assert status == 404
+
+        # Check that the account list still only has the default user.
+        accounts_url = f"https://127.0.0.1:{port}/redfish/v1/AccountService/Accounts"
+        token = base64.b64encode(b"root:calvin").decode("ascii")
+        req = urllib.request.Request(
+            accounts_url,
+            headers={"Authorization": f"Basic {token}"},
+        )
+        ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=2, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
+        usernames = [acct["UserName"] for acct in data["Members"] if acct["UserName"]]
+        assert usernames == ["root"]
+    finally:
+        stop_process(proc)
+
+
+def test_default_startup_speaks_https():
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "fake_idrac.py", "--host", "127.0.0.1", "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        wait_for_port(port)
+
+        status, body = fetch(f"https://127.0.0.1:{port}/redfish/v1", skip_verify=True)
+        assert status == 200
+        assert "ABC1234" in body
+
+        with pytest.raises((urllib.error.URLError, OSError)):
+            fetch(f"http://127.0.0.1:{port}/redfish/v1")
+    finally:
+        stop_process(proc)
+
+
+def test_no_ssl_startup_speaks_http():
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "fake_idrac.py",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--no-ssl",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        wait_for_port(port)
+
+        status, body = fetch(f"http://127.0.0.1:{port}/redfish/v1")
+        assert status == 200
+        assert "ABC1234" in body
+
+        with pytest.raises((urllib.error.URLError, ssl.SSLError, OSError)):
+            fetch(f"https://127.0.0.1:{port}/redfish/v1", skip_verify=True)
+    finally:
+        stop_process(proc)
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        # Non-string UserName
+        {"UserName": 123},
+        {"UserName": None},
+        {"UserName": True},
+        {"UserName": ["root"]},
+        # Non-string Password
+        {"Password": 12345678},
+        {"Password": None},
+        {"Password": False},
+        {"Password": {"secret": "Passw0rd-123"}},
+        # Invalid RoleId types
+        {"RoleId": 123},
+        {"RoleId": None},
+        {"RoleId": True},
+        {"RoleId": ["Administrator"]},
+        {"RoleId": "Admin"},
+        # Invalid Enabled types (must be bool)
+        {"Enabled": "true"},
+        {"Enabled": 1},
+        {"Enabled": 0},
+        {"Enabled": None},
+    ],
+)
+def test_patch_account_rejects_invalid_field_types(payload):
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "fake_idrac.py", "--host", "127.0.0.1", "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        wait_for_port(port)
+
+        slot_url = f"https://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/3"
+        status, _ = patch_json(slot_url, payload, "root", "calvin", skip_verify=True)
+        assert status == 400
+
+        # Confirm slot 3 was not created or mutated.
+        accounts_url = f"https://127.0.0.1:{port}/redfish/v1/AccountService/Accounts"
+        token = base64.b64encode(b"root:calvin").decode("ascii")
+        req = urllib.request.Request(
+            accounts_url,
+            headers={"Authorization": f"Basic {token}"},
+        )
+        ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=2, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
+        slot_3 = next(acct for acct in data["Members"] if acct["Id"] == "3")
+        assert slot_3["UserName"] == ""
+        assert slot_3["RoleId"] == "None"
+        assert slot_3["Enabled"] is False
+    finally:
+        stop_process(proc)
+
+@pytest.mark.parametrize("payload", ["[]", '["root"]', '"hello"', "123", "true", "null"])
+def test_read_body_rejects_non_dict_json(payload):
+    handler = _make_handler(payload)
+
+    result = handler.read_body()
+
+    assert result is None
+    handler.send_json.assert_called_once_with(400, {})
