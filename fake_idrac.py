@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import yaml
 
+VALID_ROLES = [ 'Administrator', 'Operator', 'ReadOnly', 'None' ]
 
 def make_cert(host, cert_file, key_file):
     # Make a quick self-signed cert in the current folder so HTTPS works
@@ -128,7 +129,7 @@ class IdracHandler(BaseHTTPRequestHandler):
             return
 
         slot = int(slot_str)
-        if slot not in emu.slots:
+        if slot not in emu.slots or slot < 1 or slot > 16:
             self.send_json(404, {})
             return
 
@@ -136,6 +137,26 @@ class IdracHandler(BaseHTTPRequestHandler):
         account = emu.slots[slot]
         old_name = account["UserName"]
         old_password = emu.passwords.get(slot)
+
+        if "UserName" in data and (
+            not isinstance(data["UserName"], str) or not data["UserName"]
+        ):
+            self.send_json(400, {})
+            return
+
+        if "Password" in data and (
+            not isinstance(data["Password"], str) or len(data["Password"]) < 8
+        ):
+            self.send_json(400, {})
+            return
+
+        if "RoleId" in data and (not isinstance(data["RoleId"], str) or data["RoleId"] not in VALID_ROLES):
+            self.send_json(400, {})
+            return
+
+        if "Enabled" in data and not isinstance(data["Enabled"], bool):
+            self.send_json(400, {})
+            return
 
         if "UserName" in data:
             new_name = data["UserName"]
@@ -225,13 +246,19 @@ class FakeIdrac:
 
         if self.use_ssl:
             self.cert_dir = tempfile.mkdtemp()
-            cert_file = os.path.join(self.cert_dir, "cert.pem")
-            key_file = os.path.join(self.cert_dir, "key.pem")
-            make_cert(host, cert_file, key_file)
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(cert_file, key_file)
-            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
-            scheme = "https"
+            try:
+                cert_file = os.path.join(self.cert_dir, "cert.pem")
+                key_file = os.path.join(self.cert_dir, "key.pem")
+                make_cert(host, cert_file, key_file)
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.load_cert_chain(cert_file, key_file)
+                self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+                scheme = "https"
+            except BaseException:
+                self.server.server_close()
+                shutil.rmtree(self.cert_dir, ignore_errors=True)
+                self.cert_dir = None
+                raise
         else:
             scheme = "http"
 
