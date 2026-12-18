@@ -83,7 +83,12 @@ class IdracHandler(BaseHTTPRequestHandler):
         length = int(length_str)
         body_bytes = self.rfile.read(length)
         body_str = body_bytes.decode("utf-8")
-        return json.loads(body_str)
+        data = json.loads(body_str)
+        print(data)
+        if not isinstance(data, dict):
+            self.send_json(400, {})
+            return None
+        return data
 
     def do_GET(self):
         emu = self.server.emulator
@@ -134,6 +139,8 @@ class IdracHandler(BaseHTTPRequestHandler):
             return
 
         data = self.read_body()
+        if data is None:
+            return
         account = emu.slots[slot]
         old_name = account["UserName"]
         old_password = emu.passwords.get(slot)
