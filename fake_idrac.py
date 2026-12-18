@@ -29,7 +29,7 @@ def make_cert(host, cert_file, key_file):
         "-subj",
         "/CN=" + host,
     ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, stderr=subprocess.DEVNULL)
     return cert_file, key_file
 
 
@@ -306,7 +306,7 @@ def main():
         port=args.port,
         host=args.host,
         users=users,
-        log_changes=args.print_credentials,
+        log_changes=False,
         use_ssl=not args.no_ssl,
     )
 
@@ -315,6 +315,7 @@ def main():
     print("Use SSL:", emu.use_ssl)
     if args.print_credentials:
         emu.print_users()
+        emu.log_changes = True
 
     try:
         emu.server.serve_forever()
