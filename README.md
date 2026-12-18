@@ -27,8 +27,8 @@ Run the installed entry point or `python fake_idrac.py` directly:
 # Starts on https://127.0.0.1:8443 with default admin root / calvin
 fake-idrac
 
-# Load a YAML config and print initial accounts on startup
-fake-idrac --config config/idrac.example.yaml --print-users
+# Load a YAML config and print initial accounts + credential changes
+fake-idrac --config config/idrac.example.yaml --print-credentials
 
 # Plain HTTP on port 8080
 fake-idrac --no-ssl --port 8080
@@ -41,13 +41,13 @@ fake-idrac --no-ssl --port 8080
 | `--host` | `127.0.0.1` | Bind address |
 | `--port` | `8443` | Bind port |
 | `--no-ssl` | off | Use plain HTTP instead of HTTPS |
-| `--print-users` | off | Print configured users and passwords at startup |
+| `--print-credentials` | off | Print configured users on startup and log account adds/password changes |
 | `--config PATH` | none | YAML file with `service_tag` and `users` |
 | `--service-tag TAG` | `ABC1234` | Overrides `service_tag` from the YAML config |
 
 A new self-signed cert is generated on every start, so pass `-k` / `--insecure` or disable TLS verification in your test client.
 
-Once startup finishes, account creations and password changes via the API print to stdout—including plaintext passwords, so only use this in local/test environments.
+By default, account creations and password changes over the API are quiet. Pass `--print-credentials` if you want them printed to stdout. Keep in mind that this includes plaintext passwords, so only use it in local/test runs.
 
 ## Configuration
 

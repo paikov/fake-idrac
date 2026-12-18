@@ -282,7 +282,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--no-ssl", action="store_true")
-    parser.add_argument("--print-users", action="store_true")
+    parser.add_argument("--print-credentials", action="store_true")
     parser.add_argument("--config")
     parser.add_argument("--service-tag", default=None)
     args = parser.parse_args()
@@ -306,17 +306,16 @@ def main():
         port=args.port,
         host=args.host,
         users=users,
-        log_changes=False,
+        log_changes=args.print_credentials,
         use_ssl=not args.no_ssl,
     )
 
     print("Fake iDRAC running on", emu.url)
     print("Service tag:", emu.service_tag)
     print("Use SSL:", emu.use_ssl)
-    if args.print_users:
+    if args.print_credentials:
         emu.print_users()
 
-    emu.log_changes = True
     try:
         emu.server.serve_forever()
     except KeyboardInterrupt:
