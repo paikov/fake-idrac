@@ -1,6 +1,6 @@
 import base64
-import json
 import io
+import json
 import signal
 import socket
 import ssl
@@ -9,11 +9,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from unittest.mock import MagicMock
 
 import pytest
+
 import fake_idrac
 
-from unittest.mock import MagicMock
 
 def find_free_port():
     # Grab an open port for the test run; there's a small race window, which is fine locally.
