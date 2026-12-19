@@ -306,12 +306,12 @@ class FakeIdrac:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8443)
-    parser.add_argument("--no-ssl", action="store_true")
-    parser.add_argument("--print-credentials", action="store_true")
-    parser.add_argument("--config")
-    parser.add_argument("--service-tag", default=None)
+    parser.add_argument("--host", default="127.0.0.1", help="host IP to bind to")
+    parser.add_argument("--port", type=int, default=8443, help="port to bind to")
+    parser.add_argument("--no-ssl", action="store_true", help="disable SSL")
+    parser.add_argument("--print-credentials", action="store_true", help="print credentials on startup and every change (prints passwords in plaintext!)")
+    parser.add_argument("--config", help="path of YAML config file to use")
+    parser.add_argument("--service-tag", default=None, help="set service tag explicitly")
     args = parser.parse_args()
 
     config_data = {}
