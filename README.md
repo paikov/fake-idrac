@@ -8,6 +8,7 @@ A small Redfish mock for testing Dell iDRAC user-management scripts and tools wi
 - Supports HTTP Basic auth, with admin-only access for listing and modifying accounts.
 - Lets you pre-seed users and the service tag from a YAML file.
 - Spins up HTTPS with a fresh self-signed cert on each run (or plain HTTP via `--no-ssl`).
+- Supports custom TLS certificates and keys via `--tls-cert` and `--tls-key`.
 
 ## Requirements & Setup
 
@@ -44,6 +45,8 @@ fake-idrac --no-ssl --port 8080
 | `--print-credentials` | off | Print configured users on startup and log account adds/password changes |
 | `--config PATH` | none | YAML file with `service_tag` and `users` |
 | `--service-tag TAG` | `ABC1234` | Overrides `service_tag` from the YAML config |
+| `--tls-cert PATH` | none | Server certificate PEM file |
+| `--tls-key PATH` | none | Private key PEM file |
 
 A new self-signed cert is generated on every start, so pass `-k` / `--insecure` or disable TLS verification in your test client.
 
