@@ -82,8 +82,12 @@ class IdracHandler(BaseHTTPRequestHandler):
         length_str = self.headers.get("Content-Length", "0")
         length = int(length_str)
         body_bytes = self.rfile.read(length)
-        body_str = body_bytes.decode("utf-8")
-        data = json.loads(body_str)
+        try:
+            body_str = body_bytes.decode("utf-8")
+            data = json.loads(body_str)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json(400, {})
+            return None
         if not isinstance(data, dict):
             self.send_json(400, {})
             return None
@@ -207,7 +211,11 @@ class IdracHandler(BaseHTTPRequestHandler):
 
 
 class FakeIdrac:
-    def __init__(self, service_tag="ABC1234", port=8443, host="127.0.0.1", users=None, log_changes=False, use_ssl=True):
+    def __init__(
+        self, service_tag="ABC1234", port=8443, host="127.0.0.1",
+        users=None, log_changes=False, use_ssl=True,
+        tls_cert=None, tls_key=None,
+    ):
         self.service_tag = service_tag
         self.passwords = {}
         self.slots = {}
@@ -247,23 +255,39 @@ class FakeIdrac:
 
                 self.add_user(slot, str(u["username"]), role, str(u["password"]), enabled)
 
+
+        if (tls_cert is None) != (tls_key is None):
+            raise ValueError("tls_cert and tls_key must be provided together")
+        if not use_ssl and tls_cert is not None:
+            raise ValueError("tls_cert/tls_key cannot be used with use_ssl=False")
+
+
         self.server = HTTPServer((host, port), IdracHandler)
         self.server.emulator = self
 
         if self.use_ssl:
-            self.cert_dir = tempfile.mkdtemp()
             try:
-                cert_file = os.path.join(self.cert_dir, "cert.pem")
-                key_file = os.path.join(self.cert_dir, "key.pem")
-                make_cert(host, cert_file, key_file)
+                if tls_cert is None:
+                    self.cert_dir = tempfile.mkdtemp()
+                    cert_file = os.path.join(self.cert_dir, "cert.pem")
+                    key_file = os.path.join(self.cert_dir, "key.pem")
+                    make_cert(host, cert_file, key_file)
+                else:
+                    # Fail nicely if tls_cert or tls_key don't exist
+                    for label, path in (("tls_cert", tls_cert), ("tls_key", tls_key)):
+                        if not os.path.isfile(path):
+                            raise ValueError(f"{label} file does not exist: {path}")
+                    cert_file = tls_cert
+                    key_file = tls_key
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 context.load_cert_chain(cert_file, key_file)
                 self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
                 scheme = "https"
             except BaseException:
                 self.server.server_close()
-                shutil.rmtree(self.cert_dir, ignore_errors=True)
-                self.cert_dir = None
+                if self.cert_dir:
+                    shutil.rmtree(self.cert_dir, ignore_errors=True)
+                    self.cert_dir = None
                 raise
         else:
             scheme = "http"
@@ -305,19 +329,21 @@ class FakeIdrac:
     def find_user(self, username, password):
         for slot in self.slots:
             acct = self.slots[slot]
-            if acct["UserName"] == username and acct["Enabled"] == True and self.passwords.get(slot) == password:
+            if acct["UserName"] == username and acct["Enabled"] is True and self.passwords.get(slot) == password:
                 return acct
         return None
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8443)
-    parser.add_argument("--no-ssl", action="store_true")
-    parser.add_argument("--print-credentials", action="store_true")
-    parser.add_argument("--config")
-    parser.add_argument("--service-tag", default=None)
+    parser.add_argument("--host", default="127.0.0.1", help="host IP to bind to")
+    parser.add_argument("--port", type=int, default=8443, help="port to bind to")
+    parser.add_argument("--no-ssl", action="store_true", help="disable SSL")
+    parser.add_argument("--print-credentials", action="store_true", help="print credentials on startup and every change (prints passwords in plaintext!)")
+    parser.add_argument("--config", help="path of YAML config file to use")
+    parser.add_argument("--service-tag", default=None, help="set service tag explicitly")
+    parser.add_argument("--tls-cert", help="Server certificate PEM file")
+    parser.add_argument("--tls-key", help="Private key PEM file")
     args = parser.parse_args()
 
     config_data = {}
@@ -332,16 +358,27 @@ def main():
     else:
         service_tag = "ABC1234"
 
+    if (args.tls_cert is None) != (args.tls_key is None):
+        parser.error("--tls-cert and --tls-key must be provided together")
+    if args.no_ssl and args.tls_cert is not None:
+        parser.error("--tls-cert/--tls-key cannot be used with --no-ssl")
+
     users = config_data.get("users")
 
-    emu = FakeIdrac(
-        service_tag=service_tag,
-        port=args.port,
-        host=args.host,
-        users=users,
-        log_changes=False,
-        use_ssl=not args.no_ssl,
-    )
+    try:
+        emu = FakeIdrac(
+            service_tag=service_tag,
+            port=args.port,
+            host=args.host,
+            users=users,
+            log_changes=False,
+            use_ssl=not args.no_ssl,
+            tls_cert=args.tls_cert,
+            tls_key=args.tls_key,
+        )
+    # Catch various failures: malformed PEM, failed openssl execution, etc.
+    except (OSError, ssl.SSLError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.error(f"Could not initialize fake iDRAC: {exc}")
 
     print("Fake iDRAC running on", emu.url)
     print("Service tag:", emu.service_tag)
