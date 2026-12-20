@@ -82,8 +82,16 @@ class IdracHandler(BaseHTTPRequestHandler):
         length_str = self.headers.get("Content-Length", "0")
         length = int(length_str)
         body_bytes = self.rfile.read(length)
-        body_str = body_bytes.decode("utf-8")
-        return json.loads(body_str)
+        try:
+            body_str = body_bytes.decode("utf-8")
+            data = json.loads(body_str)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json(400, {})
+            return None
+        if not isinstance(data, dict):
+            self.send_json(400, {})
+            return None
+        return data
 
     def do_GET(self):
         emu = self.server.emulator
@@ -134,6 +142,8 @@ class IdracHandler(BaseHTTPRequestHandler):
             return
 
         data = self.read_body()
+        if data is None:
+            return
         account = emu.slots[slot]
         old_name = account["UserName"]
         old_password = emu.passwords.get(slot)
@@ -319,7 +329,7 @@ class FakeIdrac:
     def find_user(self, username, password):
         for slot in self.slots:
             acct = self.slots[slot]
-            if acct["UserName"] == username and acct["Enabled"] == True and self.passwords.get(slot) == password:
+            if acct["UserName"] == username and acct["Enabled"] is True and self.passwords.get(slot) == password:
                 return acct
         return None
 
