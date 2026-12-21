@@ -44,7 +44,7 @@ def validate_users(users):
 
     for user in users:
         if not isinstance(user, dict):
-            raise ValueError("Each user must be a dict")
+            raise TypeError("Each user must be a dict")
 
         enabled = user.get("enabled")
         if enabled is not None and not isinstance(enabled, bool):
