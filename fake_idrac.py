@@ -34,17 +34,16 @@ def make_cert(host, cert_file, key_file):
     return cert_file, key_file
 
 def validate_account(data):
-    if "UserName" in data:
-        if not isinstance(data["UserName"], str) or not data["UserName"]:
-            raise ValueError("Username must be a non-empty string")
+    if "UserName" in data and (not isinstance(data["UserName"], str) or not data["UserName"]):
+        raise ValueError("Username must be a non-empty string")
 
-    if "RoleId" in data:
-        if not isinstance(data["RoleId"], str) or data["RoleId"] not in VALID_ROLES:
-            raise ValueError("Invalid role")
+    if "RoleId" in data and (
+        not isinstance(data["RoleId"], str) or data["RoleId"] not in VALID_ROLES
+    ):
+        raise ValueError("Invalid role")
 
-    if "Enabled" in data:
-        if not isinstance(data["Enabled"], bool):
-            raise ValueError("Enabled must be true or false")
+    if "Enabled" in data and not isinstance(data["Enabled"], bool):
+        raise ValueError("Enabled must be true or false")
 
 def validate_users(users):
     if users is None:
@@ -195,7 +194,7 @@ class IdracHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            validate_account_fields(data)
+            validate_account(data)
         except ValueError:
             self.send_json(400, {})
             return
