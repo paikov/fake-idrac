@@ -33,6 +33,37 @@ def make_cert(host, cert_file, key_file):
     subprocess.run(cmd, check=True, stderr=subprocess.DEVNULL)
     return cert_file, key_file
 
+def validate_users(users):
+    if users is None:
+        return
+
+    if not isinstance(users, list) or len(users) > 16:
+        raise ValueError("Users must be a list with at most 16 accounts")
+
+    used_slots = []
+
+    for user in users:
+        if not isinstance(user, dict):
+            raise TypeError("Each user must be a dict")
+
+        enabled = user.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise ValueError("Enabled must be true or false")
+
+        slot = user.get("slot")
+        if slot is None:
+            # Match the existing allocation order: 2–16, then 1.
+            for candidate in list(range(2, 17)) + [1]:
+                if candidate not in used_slots:
+                    slot = candidate
+                    break
+        elif isinstance(slot, bool) or not isinstance(slot, int) or slot < 1 or slot > 16:
+            raise ValueError("Slot must be an integer from 1 to 16")
+
+        if slot in used_slots:
+            raise ValueError(f"Slot {slot} is already in use")
+
+        used_slots.append(slot)
 
 class IdracHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -366,6 +397,7 @@ def main():
     users = config_data.get("users")
 
     try:
+        validate_users(users)
         emu = FakeIdrac(
             service_tag=service_tag,
             port=args.port,
