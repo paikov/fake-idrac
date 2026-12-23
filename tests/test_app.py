@@ -328,3 +328,60 @@ def test_delete_blank_slot_returns_404():
         assert status == 404
     finally:
         stop_process(proc)
+
+def test_get_one_account_and_blank_slot():
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "fake_idrac.py",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--no-ssl",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        wait_for_port(port)
+        accounts_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts"
+        account_url = accounts_url + "/2?details=true"
+        status, body = request_json(account_url, "GET", "root", "calvin")
+        assert status == 200
+        account = json.loads(body)
+        assert account["Id"] == "2"
+        assert account["UserName"] == "root"
+        assert account["RoleId"] == "Administrator"
+        assert account["Password"] is None
+        status, body = request_json(accounts_url + "/3/", "GET", "root", "calvin")
+        assert status == 200
+        assert json.loads(body)["UserName"] == ""
+    finally:
+        stop_process(proc)
+
+def test_get_account_with_invalid_slot_returns_404():
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "fake_idrac.py",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--no-ssl",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        wait_for_port(port)
+        account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/99"
+        status, _ = request_json(account_url, "GET", "root", "calvin")
+        assert status == 404
+    finally:
+        stop_process(proc)
