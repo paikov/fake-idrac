@@ -164,6 +164,18 @@ class IdracHandler(BaseHTTPRequestHandler):
             for slot_num in emu.slots:
                 members.append(emu.slots[slot_num])
             self.send_json(200, {"Members": members})
+        elif path.startswith("/redfish/v1/AccountService/Accounts/"):
+            if not self.check_admin():
+                return
+            slot_text = path[len("/redfish/v1/AccountService/Accounts/"):]
+            if not slot_text.isdigit():
+                self.send_json(404, {})
+                return
+            slot = int(slot_text)
+            if slot not in emu.slots:
+                self.send_json(404, {})
+                return
+            self.send_json(200, emu.slots[slot])
         else:
             self.send_json(404, {})
 
