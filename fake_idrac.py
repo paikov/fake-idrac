@@ -250,6 +250,35 @@ class IdracHandler(BaseHTTPRequestHandler):
 
         self.send_json(200, account)
 
+    def do_DELETE(self):
+        emu = self.server.emulator
+        if not self.check_admin():
+            return
+        prefix = "/redfish/v1/AccountService/Accounts/"
+        path = self.path.split("?")[0]
+        if path.endswith("/") and path != "/":
+            path = path[:-1]
+        if not path.startswith(prefix):
+            self.send_json(404, {})
+            return
+        slot_text = path[len(prefix):]
+        if not slot_text.isdigit():
+            self.send_json(404, {})
+            return
+        slot = int(slot_text)
+        if slot not in emu.slots:
+            self.send_json(404, {})
+            return
+        account = emu.slots[slot]
+        if account["UserName"] == "":
+            self.send_json(404, {})
+            return
+        deleted_name = account["UserName"]
+        emu.remove_user(slot)
+        if emu.log_changes:
+            print("[user-deleted] slot " + str(slot) + ": username=" + deleted_name)
+        self.send_response(204)
+        self.end_headers()
 
 class FakeIdrac:
     def __init__(
@@ -366,6 +395,13 @@ class FakeIdrac:
                 print("[user-added] slot " + str(slot) + ": username=" + name + " password=" + password)
             elif old_pw != password:
                 print("[password-changed] slot " + str(slot) + " (" + name + "): password=" + password)
+
+    def remove_user(self, slot):
+        # Reset the slot, just like a local account that has been deleted.
+        self.slots[slot]["UserName"] = ""
+        self.slots[slot]["RoleId"] = "None"
+        self.slots[slot]["Enabled"] = False
+        self.passwords.pop(slot, None)
 
     def find_user(self, username, password):
         for slot in self.slots:
