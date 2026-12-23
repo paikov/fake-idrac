@@ -85,6 +85,26 @@ def patch_json(url, payload, username, password, skip_verify=False):
         return err.code, err.read().decode("utf-8")
 
 
+def request_json(url, method, username, password, skip_verify=False):
+    context = None
+    if url.startswith("https://"):
+        if skip_verify:
+            context = ssl._create_unverified_context()
+        else:
+            context = ssl.create_default_context()
+    token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
+    request = urllib.request.Request(
+        url,
+        method=method,
+        headers={"Authorization": f"Basic {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2, context=context) as response:
+            return response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as err:
+        return err.code, err.read().decode("utf-8")
+
+
 def _make_handler(raw_body: str):
     # Bypass BaseHTTPRequestHandler.__init__ so we can unit-test read_body() directly.
     handler = fake_idrac.IdracHandler.__new__(fake_idrac.IdracHandler)
@@ -93,6 +113,7 @@ def _make_handler(raw_body: str):
     handler.headers = {"Content-Length": str(len(raw))}
     handler.send_json = MagicMock()
     return handler
+
 
 def test_patch_illegal_slot_returns_404():
     port = find_free_port()
@@ -185,6 +206,7 @@ def test_no_ssl_startup_speaks_http():
     finally:
         stop_process(proc)
 
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -245,6 +267,7 @@ def test_patch_account_rejects_invalid_field_types(payload):
     finally:
         stop_process(proc)
 
+
 @pytest.mark.parametrize("payload", ["[]", '["root"]', '"hello"', "123", "true", "null"])
 def test_read_body_rejects_non_dict_json(payload):
     handler = _make_handler(payload)
@@ -253,3 +276,55 @@ def test_read_body_rejects_non_dict_json(payload):
 
     assert result is None
     handler.send_json.assert_called_once_with(400, {})
+
+def test_delete_account():
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "fake_idrac.py",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--no-ssl",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        wait_for_port(port)
+        account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/2"
+        status, body = request_json(
+            account_url, "DELETE", "root", "calvin", skip_verify=True
+        )
+        assert status == 204
+        assert body == ""
+    finally:
+        stop_process(proc)
+def test_delete_blank_slot_returns_404():
+    port = find_free_port()
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "fake_idrac.py",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--no-ssl",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        wait_for_port(port)
+        account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/3"
+        status, _ = request_json(
+            account_url, "DELETE", "root", "calvin", skip_verify=True
+        )
+        assert status == 404
+    finally:
+        stop_process(proc)

@@ -83,6 +83,7 @@ All account endpoints require HTTP Basic auth with an enabled `Administrator` ac
 | `GET` | `/redfish/v1` | None | Returns `Oem.Dell.ServiceTag` |
 | `GET` | `/redfish/v1/AccountService/Accounts` | Admin | Returns all 16 slots (`Password` is always `null`) |
 | `PATCH` | `/redfish/v1/AccountService/Accounts/{slot}` | Admin | Updates `UserName`, `Password`, `RoleId`, or `Enabled` |
+| `DELETE` | `/redfish/v1/AccountService/Accounts/{slot}` | Admin | Deletes an account from a slot |
 
 Status codes to expect: `401` (missing/bad auth), `403` (not an admin), `404` (unknown path or slot), and `400` (blank or duplicate `UserName`, or password under 8 characters).
 
@@ -91,5 +92,8 @@ curl -k -u root:calvin https://127.0.0.1:8443/redfish/v1/AccountService/Accounts
 
 curl -k -u root:calvin -X PATCH \
   -d '{"UserName":"alice","Password":"S3cretPass!","RoleId":"Operator","Enabled":true}' \
+  https://127.0.0.1:8443/redfish/v1/AccountService/Accounts/3
+
+curl -k -u root:calvin -X DELETE \
   https://127.0.0.1:8443/redfish/v1/AccountService/Accounts/3
 ```
