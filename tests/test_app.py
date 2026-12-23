@@ -23,6 +23,25 @@ def find_free_port():
         return sock.getsockname()[1]
 
 
+def start_server(use_ssl=True):
+    port = find_free_port()
+    command = [
+        sys.executable, "fake_idrac.py",
+        "--host", "127.0.0.1",
+        "--port", str(port),
+    ]
+    if not use_ssl:
+        command.append("--no-ssl")
+
+    proc = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    return port, proc
+
+
 def wait_for_port(port, timeout=5.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -116,14 +135,7 @@ def _make_handler(raw_body: str):
 
 
 def test_patch_illegal_slot_returns_404():
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [sys.executable, "fake_idrac.py", "--host", "127.0.0.1", "--port", str(port)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-
+    port, proc = start_server()
     try:
         wait_for_port(port)
 
@@ -156,14 +168,7 @@ def test_patch_illegal_slot_returns_404():
 
 
 def test_default_startup_speaks_https():
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [sys.executable, "fake_idrac.py", "--host", "127.0.0.1", "--port", str(port)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-
+    port, proc = start_server()
     try:
         wait_for_port(port)
 
@@ -178,22 +183,7 @@ def test_default_startup_speaks_https():
 
 
 def test_no_ssl_startup_speaks_http():
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "fake_idrac.py",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--no-ssl",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-
+    port, proc = start_server(use_ssl=False)
     try:
         wait_for_port(port)
 
@@ -234,14 +224,7 @@ def test_no_ssl_startup_speaks_http():
     ],
 )
 def test_patch_account_rejects_invalid_field_types(payload):
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [sys.executable, "fake_idrac.py", "--host", "127.0.0.1", "--port", str(port)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-
+    port, proc = start_server()
     try:
         wait_for_port(port)
 
@@ -278,21 +261,7 @@ def test_read_body_rejects_non_dict_json(payload):
     handler.send_json.assert_called_once_with(400, {})
 
 def test_delete_account():
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "fake_idrac.py",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--no-ssl",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    port, proc = start_server(use_ssl=False)
     try:
         wait_for_port(port)
         account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/2"
@@ -304,21 +273,7 @@ def test_delete_account():
     finally:
         stop_process(proc)
 def test_delete_blank_slot_returns_404():
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "fake_idrac.py",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--no-ssl",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    port, proc = start_server(use_ssl=False)
     try:
         wait_for_port(port)
         account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/3"
@@ -330,21 +285,7 @@ def test_delete_blank_slot_returns_404():
         stop_process(proc)
 
 def test_get_one_account_and_blank_slot():
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "fake_idrac.py",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--no-ssl",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    port, proc = start_server(use_ssl=False)
     try:
         wait_for_port(port)
         accounts_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts"
@@ -363,21 +304,7 @@ def test_get_one_account_and_blank_slot():
         stop_process(proc)
 
 def test_get_account_with_invalid_slot_returns_404():
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "fake_idrac.py",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--no-ssl",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    port, proc = start_server(use_ssl=False)
     try:
         wait_for_port(port)
         account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/99"
