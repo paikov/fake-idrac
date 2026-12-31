@@ -152,6 +152,13 @@ class IdracHandler(BaseHTTPRequestHandler):
         if path == "/redfish/v1":
             self.send_json(200, {"Oem": {"Dell": {"ServiceTag": emu.service_tag}}})
         elif path == "/redfish/v1/Systems/System.Embedded.1":
+            if emu.send_next_system_get_status:
+                emu.send_next_system_get_status = False
+                # Return this status before checking whether the caller is logged in.
+                self.send_response(emu.next_system_get_status)
+                self.end_headers()
+                return
+
             user = self.check_login()
             if user is None:
                 self.send_json(401, {})
@@ -260,6 +267,14 @@ class IdracHandler(BaseHTTPRequestHandler):
             elif password_changed:
                 print("[password-changed] slot " + str(slot) + " (" + new_name + "): password=" + str(new_password))
 
+        if emu.drop_account_patch_response:
+            emu.drop_account_patch_response = False
+            if emu.next_system_get_status is not None:
+                emu.send_next_system_get_status = True
+            # Save the update, but close the connection without sending its response.
+            self.close_connection = True
+            return
+
         self.send_json(200, account)
 
     def do_DELETE(self):
@@ -297,6 +312,7 @@ class FakeIdrac:
         self, service_tag="ABC1234", port=8443, host="127.0.0.1",
         users=None, log_changes=False, use_ssl=True,
         tls_cert=None, tls_key=None,
+        drop_account_patch_response=False, next_system_get_status=None,
     ):
         self.service_tag = service_tag
         self.passwords = {}
@@ -304,6 +320,10 @@ class FakeIdrac:
         self.log_changes = log_changes
         self.use_ssl = use_ssl
         self.cert_dir = None
+        self.drop_account_patch_response = drop_account_patch_response
+        self.next_system_get_status = next_system_get_status
+        # This turns on after a successful PATCH and off after the next system GET.
+        self.send_next_system_get_status = False
 
         for i in range(1, 17):
             self.slots[i] = {
@@ -433,7 +453,21 @@ def main():
     parser.add_argument("--service-tag", default=None, help="set service tag explicitly")
     parser.add_argument("--tls-cert", help="Server certificate PEM file")
     parser.add_argument("--tls-key", help="Private key PEM file")
+    parser.add_argument(
+        "--drop-account-patch-response",
+        action="store_true",
+        help="apply the first successful account PATCH, then close without a response",
+    )
+    parser.add_argument(
+        "--next-system-get-status",
+        type=int,
+        choices=(403, 503),
+        help="return this status on the first system GET after a dropped PATCH response",
+    )
     args = parser.parse_args()
+
+    if args.next_system_get_status is not None and not args.drop_account_patch_response:
+        parser.error("--next-system-get-status requires --drop-account-patch-response")
 
     config_data = {}
     if args.config:
@@ -465,6 +499,8 @@ def main():
             use_ssl=not args.no_ssl,
             tls_cert=args.tls_cert,
             tls_key=args.tls_key,
+            drop_account_patch_response=args.drop_account_patch_response,
+            next_system_get_status=args.next_system_get_status,
         )
     # Catch various failures: malformed PEM, failed openssl execution, etc.
     except (OSError, ssl.SSLError, ValueError, subprocess.CalledProcessError) as exc:

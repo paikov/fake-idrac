@@ -1,4 +1,5 @@
 import base64
+import http.client
 import io
 import json
 import signal
@@ -23,7 +24,7 @@ def find_free_port():
         return sock.getsockname()[1]
 
 
-def start_server(use_ssl=True):
+def start_server(use_ssl=True, extra_args=None):
     port = find_free_port()
     command = [
         sys.executable, "fake_idrac.py",
@@ -32,6 +33,8 @@ def start_server(use_ssl=True):
     ]
     if not use_ssl:
         command.append("--no-ssl")
+    if extra_args:
+        command.extend(extra_args)
 
     proc = subprocess.Popen(
         command,
@@ -312,3 +315,88 @@ def test_get_account_with_invalid_slot_returns_404():
         assert status == 404
     finally:
         stop_process(proc)
+
+
+@pytest.mark.parametrize("next_status", [403, 503])
+def test_patch_can_drop_response_and_set_next_system_get_status(next_status):
+    port, proc = start_server(
+        use_ssl=False,
+        extra_args=[
+            "--drop-account-patch-response",
+            "--next-system-get-status",
+            str(next_status),
+        ],
+    )
+    try:
+        wait_for_port(port)
+        account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/2"
+        new_account_url = f"http://127.0.0.1:{port}/redfish/v1/AccountService/Accounts/3"
+        system_url = f"http://127.0.0.1:{port}/redfish/v1/Systems/System.Embedded.1"
+
+        # A rejected PATCH should not use the one-time response drop.
+        status, _ = patch_json(
+            account_url, {"Password": "short"}, "root", "calvin"
+        )
+        assert status == 400
+
+        # The server closes the connection, so the client gets no response.
+        with pytest.raises(http.client.RemoteDisconnected):
+            patch_json(
+                new_account_url,
+                {
+                    "UserName": "alice",
+                    "Password": "Secret-123",
+                    "RoleId": "Operator",
+                    "Enabled": True,
+                },
+                "root",
+                "calvin",
+            )
+
+        # This request has no login details, so the injected status comes first.
+        with pytest.raises(urllib.error.HTTPError) as error:
+            fetch(system_url)
+        assert error.value.code == next_status
+
+        with pytest.raises(urllib.error.HTTPError) as error:
+            fetch(system_url)
+        assert error.value.code == 401
+
+        status, body = request_json(
+            system_url, "GET", "root", "calvin"
+        )
+        assert status == 200
+        assert json.loads(body)["Id"] == "System.Embedded.1"
+
+        status, body = request_json(
+            new_account_url, "GET", "root", "calvin"
+        )
+        assert status == 200
+        assert json.loads(body)["UserName"] == "alice"
+
+        status, _ = patch_json(
+            account_url, {"Enabled": True}, "root", "calvin"
+        )
+        assert status == 200
+    finally:
+        stop_process(proc)
+
+
+def test_next_system_get_status_requires_dropped_patch_response_option():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "fake_idrac.py",
+            "--next-system-get-status",
+            "403",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 2
+    assert (
+        "--next-system-get-status requires --drop-account-patch-response"
+        in result.stderr
+    )
