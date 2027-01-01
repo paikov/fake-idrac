@@ -137,6 +137,22 @@ def _make_handler(raw_body: str):
     return handler
 
 
+@pytest.mark.parametrize("password_line", ["", "    password: null\n"])
+def test_config_without_password_reports_error(tmp_path, password_line):
+    config = tmp_path / "users.yaml"
+    config.write_text(f"users:\n  - username: root\n{password_line}", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, "fake_idrac.py", "--no-ssl", "--config", str(config)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode != 0
+    assert "Each user must have a password" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_patch_illegal_slot_returns_404():
     port, proc = start_server()
     try:
