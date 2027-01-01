@@ -47,6 +47,8 @@ fake-idrac --no-ssl --port 8080
 | `--service-tag TAG` | `ABC1234` | Overrides `service_tag` from the YAML config |
 | `--tls-cert PATH` | none | Server certificate PEM file |
 | `--tls-key PATH` | none | Private key PEM file |
+| `--drop-account-patch-response` | off | Apply the first successful account PATCH, then close the connection without responding |
+| `--next-system-get-status 403\|503` | none | With `--drop-account-patch-response`, return this status for the first system GET after that PATCH |
 
 A new self-signed cert is generated on every start, so pass `-k` / `--insecure` or disable TLS verification in your test client.
 
