@@ -58,6 +58,9 @@ def validate_users(users):
         if not isinstance(user, dict):
             raise TypeError("Each user must be a dict")
 
+        if user.get("password") is None:
+            raise ValueError("Each user must have a password")
+
         account = {"UserName": user.get("username")}
 
         if user.get("role") is not None:
@@ -194,6 +197,8 @@ class IdracHandler(BaseHTTPRequestHandler):
         # Expecting /redfish/v1/AccountService/Accounts/<number>
         prefix = "/redfish/v1/AccountService/Accounts/"
         path = self.path.split("?")[0]
+        if path.endswith("/") and path != "/":
+            path = path[:-1]
         if not path.startswith(prefix):
             self.send_json(404, {})
             return
